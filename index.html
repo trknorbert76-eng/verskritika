@@ -58,6 +58,7 @@
             <button onclick="betoltes()" style="background:#28a745; color:white;">📂 Betöltés</button>
             <button onclick="document.getElementById('import-dialog').showModal()" style="background:#176b87;color:white;">📥 Teljes koszorú beillesztése</button>
             <button onclick="torles()" style="background:#b42318;color:white;">🗑️ Teljes törlés</button>
+            <button onclick="exportFingerprint()" style="background:#6246a0;color:white;">📥 Poétikai ujjlenyomat (JSON)</button>
             <button onclick="exportalas()" style="background:#6c757d; color:white;">📄 Exportálás</button>
         </div>
 
@@ -273,6 +274,8 @@
         if (!keysA.primary || !keysB.primary) return { score: 0, assonance: false };
         if (keysA.primary === keysB.primary) return { score: 100, assonance: false };
         if (keysA.short === keysB.short) return { score: 85, assonance: false };
+        // Azonos magánhangzó + m/n nazális közelítés.
+        if (/^[aeiou][mn]$/.test(keysA.short) && /^[aeiou][mn]$/.test(keysB.short) && keysA.short[0] === keysB.short[0] && keysA.short[1] !== keysB.short[1]) return { score: 85, assonance: true };
         const list = assonancePairs[keysA.primary];
         if (list && list.includes(keysB.primary)) return { score: 85, assonance: true };
         return { score: 0, assonance: false };
@@ -327,6 +330,9 @@
             }
         }
 
+        for(let i=0;i<rows.length;i++) for(let j=i+1;j<rows.length;j++) {
+            if(getSimilarity(allKeys[i],allKeys[j]).assonance){isAssonance[i]=true;isAssonance[j]=true;}
+        }
         rows.forEach((row, idx) => {
             const rhymeBox = row.querySelector(".rhyme-tag");
             if (rhymeBox) {
@@ -566,6 +572,30 @@
             updatePreview(ed.querySelector(".editor"), ed.querySelector("textarea"));
         });
         updateMaster();
+    }
+    function exportFingerprint() {
+        const average = values => { const v=values.filter(x=>x!==null); return v.length ? Math.round(v.reduce((a,b)=>a+b,0)/v.length*100)/100 : null; };
+        function collect(editor, number) {
+            const lines=Array.from(editor.querySelectorAll('.row')).map((row,i)=>{
+                const text=row.querySelector('.line').value, meter=measureMeter(text), tag=row.querySelector('.rhyme-tag');
+                return {line:i+1,text,syllables:countSyllables(text),rhymeWord:text.trim().split(/\s+/).pop().replace(/[^\p{L}\p{M}]/gu,''),rhymeKeys:getRhymeKeys(text),rhyme:tag.textContent,assonance:tag.style.color==='darkorange',meter};
+            });
+            const pairs=[];
+            for(let i=0;i<lines.length;i++) for(let j=i+1;j<lines.length;j++) {
+                if(!lines[i].text.trim()||!lines[j].text.trim())continue;
+                const sim=getSimilarity(lines[i].rhymeKeys,lines[j].rhymeKeys);
+                pairs.push({lines:[i+1,j+1],words:[lines[i].rhymeWord,lines[j].rhymeWord],...sim,recognized:sim.score>=80});
+            }
+            const scheme=lines.map(l=>l.rhyme);
+            return {number,lines,rhymeScheme:[scheme.slice(0,4),scheme.slice(4,8),scheme.slice(8,11),scheme.slice(11,14)].map(a=>a.join('')).join(' '),jambicAverage:average(lines.map(l=>l.meter.score)),pairs,unrecognized:lines.filter(l=>l.text.trim()&&l.rhyme==='-').map(l=>({line:l.line,word:l.rhymeWord,keys:l.rhymeKeys}))};
+        }
+        const sonnets=Array.from(document.querySelectorAll('#others .editor')).map((ed,i)=>collect(ed,i+1));
+        const masterSonnet=collect(document.getElementById('master'),15);
+        const chain=sonnets.map((s,i)=>{const last=s.lines[13].text,first=sonnets[(i+1)%14].lines[0].text;return {from:i+1,to:(i+1)%14+1,last,first,match:last.trim()&&first.trim()?cleanForComparison(last)===cleanForComparison(first):null};});
+        const all=sonnets.flatMap(s=>s.lines);
+        const data={version:'jambikus-v4',createdAt:new Date().toISOString(),meterWeights:{jambus:100,spondeus:75,pirrichius:50,trocheus:0},rhymeThreshold:80,filledLines:all.filter(l=>l.text.trim()).length,jambicAverage:average(all.map(l=>l.meter.score)),sonnets,masterSonnet,chain};
+        const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+        const a=document.createElement('a');a.href=url;a.download='szonettkoszoru-ujjlenyomat.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
     function exportalas() {
         let txt = "MESTERSZONETT:\n" + document.getElementById('master-content').innerText;
