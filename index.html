@@ -237,48 +237,40 @@
     }
 
     function getRhymeKeys(text) {
-        text = text.trim().split(/\s+/).pop();
-        let clean = text.toLowerCase().replace(/[^a-zááééííóóöőúúüű]/g, "");
-        if (clean.length < 2) return { primary: "", short: "" };
-
-        clean = clean.replace(/á/g, "a")
-                     .replace(/é/g, "e")
-                     .replace(/í/g, "i")
-                     .replace(/[óöő]/g, "o")
-                     .replace(/[úüű]/g, "u")
-                     .replace(/ly/g, "j")
-                     .replace(/d$/, "t")
-                     .replace(/b$/, "p")
-                     .replace(/g$/, "k")
-                     .replace(/z$/, "s")
-                     .replace(/v$/, "f");
-        return {
-            primary: clean.slice(-3),
-            short: clean.slice(-2)
-        };
+        const words=text.normalize('NFC').toLowerCase().match(/[a-záéíóöőúüű]+/gu)||[];
+        const word=words.at(-1)||'';
+        const tokens=word.match(/ddzs|ccs|ddz|ggy|lly|nny|ssz|tty|zzs|dzs|cs|dz|gy|ly|ny|sz|ty|zs|./gu)||[];
+        const v=/^[aáeéiíoóöőuúüű]$/;
+        const norm=x=>({'á':'a','é':'e','í':'i','ó':'o','ő':'ö','ú':'u','ű':'ü'}[x]||x);
+        const gem={'ddzs':'dzs','ccs':'cs','ddz':'dz','ggy':'gy','lly':'ly','nny':'ny','ssz':'sz','tty':'ty','zzs':'zs'};
+        const units=[];
+        for(const t of tokens){const p=gem[t]||t;const q=p==='ly'?'j':p;if(!v.test(q)&&units.at(-1)===q)continue;units.push(q);}
+        const nuclei=units.map((x,i)=>v.test(x)?i:-1).filter(i=>i>=0);
+        const tail=nuclei.length?units.slice(nuclei.at(-1)):[];
+        const two=nuclei.length>=2?units.slice(nuclei.at(-2)):[];
+        return {word,primary:tail.join(''),short:tail.map(norm).join(''),tail,two,vowels:nuclei.slice(-2).map(i=>norm(units[i]))};
     }
-
-    const assonancePairs = {
-        "jta": ["tja"], "tja": ["jta"],
-        "enye": ["egye"], "egye": ["enye"],
-        "nat": ["adt"], "adt": ["nat"],
-        "enn": ["ten"], "ten": ["enn"],
-        "gam": ["van"], "van": ["gam"],
-        "kem": ["ken", "zen"], "ken": ["kem"], "zen": ["kem"],
-        "ard": ["sat"], "sat": ["ard"],
-        "sok": ["suk"], "suk": ["sok"],
-        "zon": ["nom"], "nom": ["zon"]
-    };
-
-    function getSimilarity(keysA, keysB) {
-        if (!keysA.primary || !keysB.primary) return { score: 0, assonance: false };
-        if (keysA.primary === keysB.primary) return { score: 100, assonance: false };
-        if (keysA.short === keysB.short) return { score: 85, assonance: false };
-        // Azonos magánhangzó + m/n nazális közelítés.
-        if (/^[aeiou][mn]$/.test(keysA.short) && /^[aeiou][mn]$/.test(keysB.short) && keysA.short[0] === keysB.short[0] && keysA.short[1] !== keysB.short[1]) return { score: 85, assonance: true };
-        const list = assonancePairs[keysA.primary];
-        if (list && list.includes(keysB.primary)) return { score: 85, assonance: true };
-        return { score: 0, assonance: false };
+    function getSimilarity(a,b){
+        const result=(score,assonance,reason)=>({score,assonance,reason});
+        if(!a.tail.length||!b.tail.length)return result(0,false,'Nincs rímmag');
+        const norm=x=>({'á':'a','é':'e','í':'i','ó':'o','ő':'ö','ú':'u','ű':'ü'}[x]||x);
+        const families=[['m','n','ny'],['l','r','j'],['t','k','p'],['d','g','b'],['s','sz'],['z','zs'],['t','d'],['k','g'],['p','b'],['f','v'],['sz','z'],['s','zs']];
+        const related=(x,y)=>x===y||families.some(f=>f.includes(x)&&f.includes(y));
+        const same=(x,y)=>x.join('|')===y.join('|');
+        const x=a.tail,y=b.tail;
+        if(norm(x[0])!==norm(y[0]))return result(0,false,'Eltérő záró magánhangzó');
+        const two=a.two.length&&b.two.length&&same(a.vowels,b.vowels);
+        if(same(x,y)&&x.length>1)return result(100,false,'Azonos záró rímmag');
+        if(x.length>1&&same(x.map(norm),y.map(norm)))return result(90,true,'Magánhangzó-hosszúság eltérése');
+        if(x.length===y.length&&x.length>1&&x.slice(1).every((c,i)=>related(c,y[i+1])))return result(85,true,'Rokon záró mássalhangzók');
+        if(two){
+            const ac=a.two.slice(1,-x.length),bc=b.two.slice(1,-y.length);
+            const shared=ac.some(c=>bc.includes(c));
+            if(shared|| (ac.length&&ac.length===bc.length&&ac.every((c,i)=>related(c,bc[i]))))return result(85,true,'Kétszótagos asszonánc');
+        }
+        if(x.length===1&&y.length===1&&x[0]===y[0]&&/[áéíóőúű]/.test(x[0]))return result(80,true,'Azonos hosszú nyílt záróhang');
+        if(x.length>1&&y.length>1&&Math.abs(x.length-y.length)===1&&related(x.at(-1),y.at(-1)))return result(80,true,'Közelítő záró mássalhangzó-torlódás');
+        return result(0,false,'Nincs elegendő hangzásbeli egyezés');
     }
 
     function analyzeRhymes(container) {
@@ -578,7 +570,7 @@
         function collect(editor, number) {
             const lines=Array.from(editor.querySelectorAll('.row')).map((row,i)=>{
                 const text=row.querySelector('.line').value, meter=measureMeter(text), tag=row.querySelector('.rhyme-tag');
-                return {line:i+1,text,syllables:countSyllables(text),rhymeWord:text.trim().split(/\s+/).pop().replace(/[^\p{L}\p{M}]/gu,''),rhymeKeys:getRhymeKeys(text),rhyme:tag.textContent,assonance:tag.style.color==='darkorange',meter};
+                return {line:i+1,text,syllables:countSyllables(text),rhymeWord:getRhymeKeys(text).word,rhymeKeys:getRhymeKeys(text),rhyme:tag.textContent,assonance:tag.style.color==='darkorange',meter};
             });
             const pairs=[];
             for(let i=0;i<lines.length;i++) for(let j=i+1;j<lines.length;j++) {
@@ -593,7 +585,7 @@
         const masterSonnet=collect(document.getElementById('master'),15);
         const chain=sonnets.map((s,i)=>{const last=s.lines[13].text,first=sonnets[(i+1)%14].lines[0].text;return {from:i+1,to:(i+1)%14+1,last,first,match:last.trim()&&first.trim()?cleanForComparison(last)===cleanForComparison(first):null};});
         const all=sonnets.flatMap(s=>s.lines);
-        const data={version:'jambikus-v4',createdAt:new Date().toISOString(),meterWeights:{jambus:100,spondeus:75,pirrichius:50,trocheus:0},rhymeThreshold:80,filledLines:all.filter(l=>l.text.trim()).length,jambicAverage:average(all.map(l=>l.meter.score)),sonnets,masterSonnet,chain};
+        const data={version:'jambikus-v5',createdAt:new Date().toISOString(),meterWeights:{jambus:100,spondeus:75,pirrichius:50,trocheus:0},rhymeThreshold:80,filledLines:all.filter(l=>l.text.trim()).length,jambicAverage:average(all.map(l=>l.meter.score)),sonnets,masterSonnet,chain};
         const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
         const a=document.createElement('a');a.href=url;a.download='szonettkoszoru-ujjlenyomat.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
