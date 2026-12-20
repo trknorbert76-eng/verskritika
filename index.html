@@ -56,6 +56,7 @@
         <div class="controls">
             <button onclick="mentes()" style="background:#007bff; color:white;">💾 Mentés</button>
             <button onclick="betoltes()" style="background:#28a745; color:white;">📂 Betöltés</button>
+            <button onclick="document.getElementById('import-dialog').showModal()" style="background:#176b87;color:white;">📥 Teljes koszorú beillesztése</button>
             <button onclick="exportalas()" style="background:#6c757d; color:white;">📄 Exportálás</button>
         </div>
 
@@ -117,13 +118,56 @@
     </div>
 </div>
 
+<dialog id="import-dialog" style="width:min(800px,90vw);border:1px solid #ccc;border-radius:12px;padding:20px;box-sizing:border-box;">
+<h2>Teljes szonettkoszorú beillesztése</h2>
+<p>Másold ide a teljes szöveget. A számozott szonettek a megfelelő helyre kerülnek; a mesterszonett automatikusan készül. Az import felülírja az érintett szonetteket.</p>
+<textarea id="import-text" style="width:100%;height:45vh;box-sizing:border-box;font:14px monospace;" placeholder="--1. SZONETT"></textarea>
+<p id="import-status" role="status"></p>
+<button onclick="importKoszoru()" style="background:#176b87;color:white;">Beillesztés feldolgozása</button>
+<button onclick="document.getElementById('import-dialog').close()">Mégse</button>
+</dialog>
 <script>
     // Cloudflare Worker URL-ed helye
     const WORKER_URL = "https://szonett-ai-worker.trknorbert76.workers.dev";
 
     function countSyllables(t) {
-        t = t.toLowerCase().replace(/[^a-záàeéèiíìoóòöőuúùüű]/g, "");
-        return (t.match(/[aáàeéèiíìoóòöőuúùüű]/g) || []).length;
+        return (t.normalize('NFC').toLowerCase().match(/[aáeéiíoóöőuúüű]/gu) || []).length;
+    }
+
+    function parseKoszoru(text) {
+        const lines = text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/gu, '').split(/\r\n|\n|\r|\u2028|\u2029/u).map(x=>x.trim()).filter(Boolean);
+        const heading = /^[-–—\s]*(\d{1,2})\s*\.?\s*szonett[-–—:\s]*$/iu;
+        const masterHeading = /^[-–—\s]*(?:15\s*\.?\s*)?mesterszonett[-–—:\s]*$/iu;
+        const groups = new Map();
+        if (lines.some(x=>heading.test(x))) {
+            let current = null;
+            for (const line of lines) {
+                const h = line.match(heading);
+                if (h) { const n=Number(h[1]); current=n>=1&&n<=14?n:null; if(current!==null&&!groups.has(current)) groups.set(current,[]); continue; }
+                if (masterHeading.test(line)) {current=null;continue;}
+                if(current!==null) groups.get(current).push(line);
+            }
+        } else {
+            const end=lines.findIndex(x=>masterHeading.test(x));
+            const verse=end<0?lines:lines.slice(0,end);
+            for(let i=0;i<Math.min(verse.length,196);i+=14) groups.set(i/14+1,verse.slice(i,i+14));
+        }
+        return groups;
+    }
+    function importKoszoru() {
+        const groups=parseKoszoru(document.getElementById('import-text').value);
+        const status=document.getElementById('import-status');
+        if(!groups.size || !Array.from(groups.values()).some(x=>x.length)){status.textContent='Nincs beilleszthető verssor.';return;}
+        const editors=document.querySelectorAll('#others details');
+        let extra=0;
+        for(const [n,lines] of groups){
+            const d=editors[n-1], ed=d.querySelector('.editor');
+            ed.querySelectorAll('.line').forEach((input,i)=>{input.value=lines[i]||'';checkSyllables(input);});
+            analyzeRhymes(ed);updatePreview(ed,d.querySelector('textarea'));extra+=Math.max(0,lines.length-14);
+        }
+        updateMaster();
+        status.textContent='Importálva: '+groups.size+' szonett.'+(extra?' A 14 soron felüli '+extra+' sor nem fért be.':'');
+        if(!extra) document.getElementById('import-dialog').close();
     }
 
     // Magyar időmérték: a magánhangzó és a következő magánhangzóig álló mássalhangzók.
