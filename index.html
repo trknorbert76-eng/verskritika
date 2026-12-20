@@ -57,6 +57,7 @@
             <button onclick="mentes()" style="background:#007bff; color:white;">💾 Mentés</button>
             <button onclick="betoltes()" style="background:#28a745; color:white;">📂 Betöltés</button>
             <button onclick="document.getElementById('import-dialog').showModal()" style="background:#176b87;color:white;">📥 Teljes koszorú beillesztése</button>
+            <button onclick="torles()" style="background:#b42318;color:white;">🗑️ Teljes törlés</button>
             <button onclick="exportalas()" style="background:#6c757d; color:white;">📄 Exportálás</button>
         </div>
 
@@ -66,6 +67,7 @@
             <div id="master"></div>
         </div>
 
+        <pre id="import-report" role="status" style="white-space:pre-wrap;color:#555;font-size:13px;"></pre>
         <div id="others"></div>
     </div>
 
@@ -135,39 +137,53 @@
     }
 
     function parseKoszoru(text) {
-        const lines = text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/gu, '').split(/\r\n|\n|\r|\u2028|\u2029/u).map(x=>x.trim()).filter(Boolean);
-        const heading = /^[-–—\s]*(\d{1,2})\s*\.?\s*szonett[-–—:\s]*$/iu;
-        const masterHeading = /^[-–—\s]*(?:15\s*\.?\s*)?mesterszonett[-–—:\s]*$/iu;
-        const groups = new Map();
-        if (lines.some(x=>heading.test(x))) {
-            let current = null;
-            for (const line of lines) {
-                const h = line.match(heading);
-                if (h) { const n=Number(h[1]); current=n>=1&&n<=14?n:null; if(current!==null&&!groups.has(current)) groups.set(current,[]); continue; }
-                if (masterHeading.test(line)) {current=null;continue;}
-                if(current!==null) groups.get(current).push(line);
+        const lines = text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/gu,'').split(/\r\n|\n|\r|\u2028|\u2029/u).map(x=>x.trim()).filter(Boolean);
+        const romans=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV'];
+        const heading=/^[-–—\s]*(\d{1,2}|[IVX]+)\s*\.?\s*(?:szonett)?[-–—:\s]*$/iu;
+        const master=/^[-–—\s]*(?:15\s*\.?\s*)?mesterszonett[-–—:\s]*$/iu;
+        const groups=new Map(), skipped=[]; let current=1, explicit=false, ignoring=false;
+        for(const line of lines){
+            if(master.test(line)){ignoring=true;continue;}
+            const h=line.match(heading);
+            if(h){const n=/^\d+$/.test(h[1])?Number(h[1]):romans.indexOf(h[1].toUpperCase())+1;
+                if(n>=1&&n<=14){current=n;explicit=true;ignoring=false;continue;}
+                if(n===15){ignoring=true;continue;}
             }
-        } else {
-            const end=lines.findIndex(x=>masterHeading.test(x));
-            const verse=end<0?lines:lines.slice(0,end);
-            for(let i=0;i<Math.min(verse.length,196);i+=14) groups.set(i/14+1,verse.slice(i,i+14));
+            if(ignoring)continue;
+            if(countSyllables(line)<5){skipped.push(line);continue;}
+            if(!explicit && (groups.get(current)||[]).length===14)current++;
+            if(current>14){skipped.push(line);continue;}
+            if(!groups.has(current))groups.set(current,[]);
+            groups.get(current).push(line);
         }
-        return groups;
+        return {groups,skipped};
     }
-    function importKoszoru() {
-        const groups=parseKoszoru(document.getElementById('import-text').value);
+    function importKoszoru(){
+        const {groups,skipped}=parseKoszoru(document.getElementById('import-text').value);
         const status=document.getElementById('import-status');
-        if(!groups.size || !Array.from(groups.values()).some(x=>x.length)){status.textContent='Nincs beilleszthető verssor.';return;}
+        if(!groups.size){status.textContent='Nincs beilleszthető verssor.';return;}
         const editors=document.querySelectorAll('#others details');
-        let extra=0;
         for(const [n,lines] of groups){
-            const d=editors[n-1], ed=d.querySelector('.editor');
+            const d=editors[n-1],ed=d.querySelector('.editor');
             ed.querySelectorAll('.line').forEach((input,i)=>{input.value=lines[i]||'';checkSyllables(input);});
-            analyzeRhymes(ed);updatePreview(ed,d.querySelector('textarea'));extra+=Math.max(0,lines.length-14);
+            analyzeRhymes(ed);updatePreview(ed,d.querySelector('textarea'));
+            skipped.push(...lines.slice(14));
         }
         updateMaster();
-        status.textContent='Importálva: '+groups.size+' szonett.'+(extra?' A 14 soron felüli '+extra+' sor nem fért be.':'');
-        if(!extra) document.getElementById('import-dialog').close();
+        document.getElementById('import-report').textContent='Importálva: '+groups.size+' szonett.'+(skipped.length?'\nKihagyott sorok:\n'+skipped.join('\n'):'');
+        status.textContent='';document.getElementById('import-dialog').close();
+    }
+    function torles(){
+        if(!confirm('Kiüríted a teljes koszorút? A mentett változat megmarad.'))return;
+        document.querySelectorAll('#others details').forEach(d=>{
+            const ed=d.querySelector('.editor');ed.querySelectorAll('.line').forEach(input=>{input.value='';checkSyllables(input);});
+            analyzeRhymes(ed);updatePreview(ed,d.querySelector('textarea'));
+        });
+        updateMaster();
+        document.getElementById('import-text').value='';
+        document.getElementById('import-status').textContent='';
+        document.getElementById('import-report').textContent='';
+        document.getElementById('ai-output').textContent='Itt jelenik majd meg az AI elemzése vagy javítási javaslata...';
     }
 
     // Magyar időmérték: a magánhangzó és a következő magánhangzóig álló mássalhangzók.
