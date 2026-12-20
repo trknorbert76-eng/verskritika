@@ -5,11 +5,11 @@
     <title>Szonettkoszorú Szerkesztő</title> 
     <style>
         body { font-family: Segoe UI, Arial; background: #eef2f5; margin: 20px; }
-        .main-layout { display: grid; grid-template-columns: 1fr 450px; gap: 20px; align-items: start; max-width: 1400px; margin: auto; } 
+        .main-layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 20px; align-items: start; max-width: 1400px; margin: auto; } 
         .card { background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 2px 8px rgba(0,0,0,.12); margin-bottom: 18px; } 
         .controls { position: sticky; top: 0; background: #fff; padding: 15px; border-radius: 12px; z-index: 100; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-        .editor-grid { display: grid; grid-template-columns: 1fr 250px; gap: 20px; align-items: start; margin-top: 10px; }
-        .header, .row { display: grid; grid-template-columns: 25px 1fr 50px 40px; gap: 8px; align-items: center; }
+        .editor-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; align-items: start; margin-top: 10px; }
+        .header, .row { display: grid; grid-template-columns: 25px minmax(180px,1fr) 50px 40px 135px 55px; gap: 8px; align-items: center; }
         .line { width: 100%; border: 1px solid #ccc; border-radius: 4px; padding: 5px; font-size: 14px; box-sizing: border-box; }
         .copy-area { width: 100%; height: 350px; font-family: monospace; padding: 10px; border: 1px solid #ddd; border-radius: 6px; background: #f9f9f9; resize: vertical; font-size: 12px; }
         .fixed { background: #f0f0f0; }
@@ -41,11 +41,15 @@
         .ai-card { background: #f0f4f9; border: 1px solid #d0dbe5; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
         .ai-response-box { background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 10px; font-size: 12px; line-height: 1.5; max-height: 250px; overflow-y: auto; white-space: pre-wrap; margin-top: 10px; }
         select { padding: 6px 10px; border-radius: 6px; border: 1px solid #ccc; font-weight: bold; }
+    .meter { font-family: monospace; font-size: 13px; white-space: nowrap; text-align:center; cursor:help; }
+        .meter span { margin-right: 4px; } .meter-j {color:#16803c;} .meter-s {color:#946200;} .meter-p {color:#946200;} .meter-t {color:#c00000;} .meter-extra {color:#777;} .meter-score {text-align:center;font-size:12px;font-weight:bold;}
+        .meter-note {font-size:12px;color:#555;line-height:1.5;}
+        @media(max-width:1100px){.main-layout{grid-template-columns:1fr}.structure-panel{position:static}.card{overflow-x:auto}.row,.header{min-width:560px}}
     </style>
 </head>
 <body>
 
-<h1>📖 Szonettkoszorú Szerkesztő</h1>
+<h1>📖 Szonettkoszorú Szerkesztő</h1><p class="meter-note">Kísérleti ritmusmérés: <span class="meter-j">∪— jambus</span> · <span class="meter-s">—— spondeusz</span> · <span class="meter-p">∪∪ pirrichius</span> · <span class="meter-t">—∪ trocheus</span>. Súlyok: 100 / 75 / 50 / 0%. Az utolsó szótag szabad értékű lehet; a 11. szótag külön jelenik meg. A százalék nem irodalmi minősítés. A verslábak fölé állva láthatók a szótagmagok.</p>
 
 <div class="main-layout">
     <div class="content">
@@ -57,7 +61,7 @@
 
         <div class="card">
             <h2>15. Mesterszonett</h2>
-            <div class="header"><div>#</div><div>Sor</div><div class="center">Szótag</div><div class="center">Rím</div></div>
+            <div class="header"><div>#</div><div>Sor</div><div class="center">Szótag</div><div class="center">Rím</div><div class="center">Verslábak</div><div class="center">Jamb. %</div></div>
             <div id="master"></div>
         </div>
 
@@ -122,7 +126,45 @@
         return (t.match(/[aáàeéèiíìoóòöőuúùüű]/g) || []).length;
     }
 
+    // Magyar időmérték: a magánhangzó és a következő magánhangzóig álló mássalhangzók.
+    function measureMeter(text) {
+        const words = text.toLowerCase().normalize('NFC').match(/[a-záéíóöőúüű]+/gu) || [];
+        const tokens = [];
+        const multi = ['ddzs','ccs','ddz','ggy','lly','nny','ssz','tty','zzs','dzs','cs','dz','gy','ly','ny','sz','ty','zs'];
+        for (const word of words) {
+            for (let i=0;i<word.length;) {
+                const c=word[i];
+                if (/[aáeéiíoóöőuúüű]/.test(c)) { tokens.push({v:c}); i++; continue; }
+                const m=multi.find(x=>word.startsWith(x,i));
+                if(m){ tokens.push({n: m.length===4 || ['ccs','ddz','ggy','lly','nny','ssz','tty','zzs'].includes(m)?2:1}); i+=m.length; }
+                else {tokens.push({n:c==='x'?2:1});i++;}
+            }
+        }
+        const syll=[];
+        for(let i=0;i<tokens.length;i++) if(tokens[i].v){
+            let n=0,j=i+1; while(j<tokens.length && !tokens[j].v){n+=tokens[j].n;j++;}
+            syll.push({v:tokens[i].v, q:/[áéíóőúű]/.test(tokens[i].v)||n>=2?'—':'∪', end:j===tokens.length});
+        }
+        const feet=[]; let sum=0;
+        const weights={'∪—':100,'——':75,'∪∪':50,'—∪':0};
+        const classes={'∪—':'j','——':'s','∪∪':'p','—∪':'t'};
+        for(let i=0;i+1<syll.length;i+=2){
+            const a=syll[i],b=syll[i+1];
+            const raw=a.q+b.q; const key=a.q+(b.end?'—':b.q);
+            feet.push({raw,key,cls:classes[key],title:a.v+' / '+b.v+(b.end?' (sorvégi szabad érték)':'')});sum+=weights[key];
+        }
+        return {feet,extra:syll.length%2?syll[syll.length-1]:null,score:feet.length?Math.round(sum/feet.length):null};
+    }
+    function renderMeter(input){
+        const row=input.parentNode, box=row.querySelector('.meter'), score=row.querySelector('.meter-score');
+        if(!box||!score)return;
+        const m=measureMeter(input.value);box.replaceChildren();
+        for(const f of m.feet){const span=document.createElement('span');span.className='meter-'+f.cls;span.textContent=f.raw;span.title=f.title;box.appendChild(span);}
+        if(m.extra){const span=document.createElement('span');span.className='meter-extra';span.textContent=m.extra.q;span.title='Páratlan záró szótag';box.appendChild(span);}
+        score.textContent=m.score===null?'–':m.score+'%';
+    }
     function checkSyllables(input) {
+        renderMeter(input);
         const n = countSyllables(input.value);
         const box = input.parentNode.querySelector(".syllable-count");
         box.textContent = n;
@@ -308,7 +350,7 @@
             });
             fullContent += "\n";
         });
-        container.innerHTML = fullContent.trim();
+        container.textContent = fullContent.trim();
 
         const masterLines = Array.from(document.querySelectorAll("#master .line")).map(i => i.value);
         let masterContent = "";
@@ -316,7 +358,7 @@
             masterContent += line + "\n";
             if (index === 3 || index === 7 || index === 10) masterContent += "\n";
         });
-        masterContainer.innerHTML = masterContent.trim();
+        masterContainer.textContent = masterContent.trim();
     }
 
     // AI HÍVÁS LOGIKÁJA - HÁTTÉRBEN HÁZASÍTOTT SZÓTAG ÉS RÍM ADATOKKAL
@@ -403,7 +445,7 @@
         r.innerHTML = `<div>${no}</div>
                        <input type="text" class="line ${isFixed ? 'fixed' : ''}" ${isFixed ? 'readonly' : ''}>
                        <div class="center syllable-count">0</div>
-                       <div class="center rhyme-tag">-</div>`;
+                       <div class="center rhyme-tag">-</div><div class="meter"></div><div class="meter-score">–</div>`;
         parent.appendChild(r);
         return r.querySelector("input");
     }
@@ -417,7 +459,7 @@
         d.innerHTML = `<summary>${n}. Szonett szerkesztése</summary>
             <div class="card editor-grid">
                 <div class="editor">
-                    <div class="header"><div>#</div><div>Sor</div><div class="center">Szótag</div><div class="center">Rím</div></div>
+                    <div class="header"><div>#</div><div>Sor</div><div class="center">Szótag</div><div class="center">Rím</div><div class="center">Verslábak</div><div class="center">Jamb. %</div></div>
                 </div>
                 <div><label style="font-size:12px; color:#666;">Másolható szöveg:</label>
                 <textarea class="copy-area" readonly></textarea></div>
