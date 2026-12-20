@@ -138,11 +138,12 @@
     }
 
     function parseKoszoru(text) {
-        const lines = text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/gu,'').split(/\r\n|\n|\r|\u2028|\u2029/u).map(x=>x.trim()).filter(Boolean);
+        const lines=text.normalize('NFC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]/gu,'').split(/\r\n|\n|\r|\u2028|\u2029|\f/u).map(x=>x.trim()).filter(Boolean);
         const romans=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV'];
         const heading=/^[-–—\s]*(\d{1,2}|[IVX]+)\s*\.?\s*(?:szonett)?[-–—:\s]*$/iu;
         const master=/^[-–—\s]*(?:15\s*\.?\s*)?mesterszonett[-–—:\s]*$/iu;
-        const groups=new Map(), skipped=[]; let current=1, explicit=false, ignoring=false;
+        const groups=new Map(), skipped=[], warnings=[];
+        let current=1, explicit=false, ignoring=false;
         for(const line of lines){
             if(master.test(line)){ignoring=true;continue;}
             const h=line.match(heading);
@@ -151,18 +152,22 @@
                 if(n===15){ignoring=true;continue;}
             }
             if(ignoring)continue;
-            if(countSyllables(line)<5){skipped.push(line);continue;}
+            const atStart=!(groups.get(current)||[]).length || (!explicit && (groups.get(current)||[]).length===14);
+            const isTitle=atStart && /\p{Lu}/u.test(line) && !/\p{Ll}/u.test(line) && /^[\p{L}\p{M}\s.'’–-]+$/u.test(line);
+            if(isTitle || countSyllables(line)<5){skipped.push(line);continue;}
             if(!explicit && (groups.get(current)||[]).length===14)current++;
             if(current>14){skipped.push(line);continue;}
             if(!groups.has(current))groups.set(current,[]);
             groups.get(current).push(line);
         }
-        return {groups,skipped};
+        for(const [n,rows] of groups)if(rows.length!==14)warnings.push(`${n}. szonett: ${rows.length} sor (14 helyett).`);
+        return {groups,skipped,warnings};
     }
     function importKoszoru(){
-        const {groups,skipped}=parseKoszoru(document.getElementById('import-text').value);
+        const {groups,skipped,warnings}=parseKoszoru(document.getElementById('import-text').value);
         const status=document.getElementById('import-status');
         if(!groups.size){status.textContent='Nincs beilleszthető verssor.';return;}
+        if(warnings.length){status.textContent=warnings.join(' | ')+' Az import nem módosította a szerkesztőt. Ellenőrizd a bemásolt szöveget.';return;}
         const editors=document.querySelectorAll('#others details');
         for(const [n,lines] of groups){
             const d=editors[n-1],ed=d.querySelector('.editor');
@@ -585,7 +590,7 @@
         const masterSonnet=collect(document.getElementById('master'),15);
         const chain=sonnets.map((s,i)=>{const last=s.lines[13].text,first=sonnets[(i+1)%14].lines[0].text;return {from:i+1,to:(i+1)%14+1,last,first,match:last.trim()&&first.trim()?cleanForComparison(last)===cleanForComparison(first):null};});
         const all=sonnets.flatMap(s=>s.lines);
-        const data={version:'jambikus-v5',createdAt:new Date().toISOString(),meterWeights:{jambus:100,spondeus:75,pirrichius:50,trocheus:0},rhymeThreshold:80,filledLines:all.filter(l=>l.text.trim()).length,jambicAverage:average(all.map(l=>l.meter.score)),sonnets,masterSonnet,chain};
+        const data={version:'jambikus-v6',createdAt:new Date().toISOString(),meterWeights:{jambus:100,spondeus:75,pirrichius:50,trocheus:0},rhymeThreshold:80,filledLines:all.filter(l=>l.text.trim()).length,jambicAverage:average(all.map(l=>l.meter.score)),sonnets,masterSonnet,chain};
         const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
         const a=document.createElement('a');a.href=url;a.download='szonettkoszoru-ujjlenyomat.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
